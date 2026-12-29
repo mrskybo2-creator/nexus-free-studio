@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>NEXUS FREE STUDIO</title>
+<style>
+:root{--bg:#0d0b21;--panel:#17143a;--line:#2f2a66;--text:#eeeaff;--mute:#a29dcc;--cyan:#4de8ff;--pink:#ff5fb8}
+*{box-sizing:border-box;margin:0}
+body{background:var(--bg);color:var(--text);font:16px/1.5 system-ui,sans-serif;overflow-wrap:anywhere}
+h1,h2{font-family:"Trebuchet MS",system-ui,sans-serif;line-height:1.2}
+h1{font-size:1.7rem;color:var(--cyan)}h2{font-size:1.35rem}
+input,select,textarea,button{font:inherit;color:var(--text);background:#0f0d29;border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+input,select,textarea{width:100%}textarea{min-height:90px}
+button{cursor:pointer;background:var(--panel)}
+button:disabled{opacity:.5}
+:focus-visible{outline:2px solid var(--cyan)}
+.pri{background:var(--cyan);color:#08061a;border-color:var(--cyan);font-weight:700}
+.del{color:var(--pink)}
+.box{max-width:400px;margin:10vh auto;padding:20px;display:grid;gap:12px}
+nav{position:fixed;z-index:2;left:0;right:0;bottom:0;display:flex;overflow-x:auto;background:var(--panel);border-top:1px solid var(--line);padding:6px 6px calc(6px + env(safe-area-inset-bottom))}
+nav button{border:0;white-space:nowrap}
+nav button.on{color:var(--cyan);box-shadow:inset 0 -3px var(--cyan)}
+main{padding:16px 14px 100px;max-width:900px}
+header{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:14px}
+.card{background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--cyan);border-radius:12px;padding:14px;margin-bottom:10px}
+.card.mine{border-left-color:var(--pink)}
+.meta{color:var(--mute);font-size:.85rem}
+.text{white-space:pre-wrap}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.send{display:flex;gap:8px;position:sticky;bottom:72px;background:var(--bg);padding:8px 0}
+#msg{position:fixed;z-index:9;top:8px;left:8px;right:8px;padding:10px;border-radius:10px;background:#3b2d7a}
+dialog{width:min(94vw,460px);background:var(--panel);color:var(--text);border:1px solid var(--cyan);border-radius:14px;padding:16px}
+dialog::backdrop{background:#000a}
+dialog label{display:block;margin:10px 0;color:var(--mute)}
+a{color:var(--cyan)}
+[hidden]{display:none!important}
+@media(min-width:760px){nav{top:0;right:auto;width:190px;flex-direction:column;border:0;border-right:1px solid var(--line)}nav button{text-align:left}main{margin-left:190px;padding-bottom:30px}.send{bottom:0}}
+</style>
+</head>
+<body>
+<div id="msg" role="status" hidden></div>
+<div id="login" class="box" hidden>
+  <h1>NEXUS FREE STUDIO</h1>
+  <p class="meta">Sirf hamari team ke liye.</p>
+  <input id="email" type="email" placeholder="Email" autocomplete="username">
+  <input id="pass" type="password" placeholder="Password" autocomplete="current-password">
+  <button class="pri" id="loginBtn">Login</button>
+</div>
+<div id="app" hidden><nav id="nav"></nav><main id="main"></main></div>
+<dialog id="dlg"></dialog>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.57.4/dist/umd/supabase.js"></script>
+<script>
+// ===== YAHAN APNI DO VALUES PASTE KARO =====
+const SUPABASE_URL = "https://dceciyytcqzauxpwkktg.supabase.co";
+const SUPABASE_KEY = "sb_publishable_vCm1wQKqaYMFO4sSeYdnFA_ZPhTiW7p";
+// Secret ya service_role key KABHI mat daalna.
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => "&#" + c.charCodeAt(0) + ";");
+const when = d => d ? new Date(d).toLocaleString("en-IN", {dateStyle:"medium", timeStyle:"short"}) : "Not set";
+let sb, me, page = "Home", db = {}, channel, timer, toastTimer;
+const pages = ["Home","Chat","Tasks","Notes","Memory","AI accounts","GitHub","Activity","Team"];
+const tables = ["profiles","messages","tasks","notes","ai_accounts","settings","activity"];
+const name = id => (db.profiles || []).find(p => p.id === id)?.name || "Unassigned";
+
+function toast(t, stay){
+  $("msg").textContent = t; $("msg").hidden = false;
+  clearTimeout(toastTimer);
+  if(!stay) toastTimer = setTimeout(() => $("msg").hidden = true, 4000);
+}
+async function run(query, ok){
+  try{
+    const {data, error} = await query;
+    if(error) throw error;
+    if(ok) toast(ok);
+    return data ?? true;
+  }catch(e){ toast("Error: " + e.message, true); return null; }
+}
+
+async function load(){
+  const results = await Promise.all(tables.map(t => {
+    let q = sb.from(t).select("*");
+    if(t === "messages" || t === "activity") q = q.order("created_at", {ascending:false}).limit(t === "messages" ? 200 : 60);
+    else if(t !== "profiles" && t !== "settings") q = q.order("created_at", {ascending:false});
+    return q;
+  }));
+  if(!me) return;
+  const bad = results.find(r => r.error);
+  if(bad) return toast("Load error: " + bad.error.message + ". SQL run hua? Internet check karo.", true);
+  tables.forEach((t,i) => db[t] = results[i].data);
+  db.messages.reverse();
+  if($("msg").textContent.startsWith("Load error")) $("msg").hidden = true;
+  if(!db.profiles.some(p => p.id === me.id)) toast("Profile nahi mili. Users banane ke baad SQL dobara run karo.", true);
+  render();
+}
+const reload = () => { clearTimeout(timer); timer = setTimeout(load, 300); };
+
+// ===== Forms =====
+const members = () => [["","Unassigned"], ...(db.profiles || []).map(p => [p.id, p.name])];
+const forms = {
+  tasks: () => [["title","Title","text",1],["description","Description","area"],["assignee","Assigned to","select",0,members()],
+    ["status","Status","select",0,[["todo","To do"],["doing","Doing"],["done","Done"]]],["due_date","Due date","date"]],
+  notes: () => [["title","Title","text",1],["body","Details","area"]],
+  ai_accounts: () => [["label","Account label (password mat likho)","text",1],["owner","Owner","select",0,members()],
+    ["status","Status","select",0,[["available","Available"],["in_use","In use"],["limited","Limit reached"],["resting","Resting"]]],
+    ["last_used","Last used","datetime-local"],["reset_at","Reset estimate (apna andaza)","datetime-local"]],
+  profiles: () => [["name","Name","text",1],["role","Role","text"],["bio","About","area"]],
+  settings: () => [["repo_url","GitHub repo link (https://github.com/...)","url"],["instructions","Project instructions","area"]]
+};
+const localTime = d => { if(!d) return ""; const x = new Date(d); return new Date(x - x.getTimezoneOffset()*60000).toISOString().slice(0,16); };
+
+function edit(table, id, extra = {}){
+  const row = (db[table] || []).find(r => String(r.id) === String(id)) || {};
+  const fields = forms[table]();
+  $("dlg").innerHTML = `<h2>${row.id ? "Edit" : "Add new"}</h2>` + fields.map(([key,label,type,req,opts]) => {
+    const v = type === "datetime-local" ? localTime(row[key]) : row[key] ?? "";
+    const r = req ? "required" : "";
+    const input = type === "area" ? `<textarea name="${key}">${esc(v)}</textarea>`
+      : type === "select" ? `<select name="${key}">${opts.map(o => `<option value="${esc(o[0])}" ${o[0] === v ? "selected" : ""}>${esc(o[1])}</option>`).join("")}</select>`
+      : `<input name="${key}" type="${type}" value="${esc(v)}" ${r}>`;
+    return `<label>${label}${input}</label>`;
+  }).join("") + `<div class="row"><button class="pri" id="save">Save</button><button id="cancel">Cancel</button></div>`;
+  $("cancel").onclick = () => $("dlg").close();
+  $("save").onclick = async () => {
+    const data = {...extra};
+    for(const [key,label,type,req] of fields){
+      let v = $("dlg").querySelector(`[name="${key}"]`).value.trim();
+      if(req && !v) return alert(label + " zaroori hai");
+      if(key === "repo_url" && v && !v.startsWith("https://github.com/")) return alert("Link https://github.com/ se shuru hona chahiye");
+      if(type === "datetime-local" && v) v = new Date(v).toISOString();
+      data[key] = v === "" && ["date","datetime-local","select"].includes(type) ? null : v;
+    }
+    $("save").disabled = true;
+    const q = row.id ? sb.from(table).update(data).eq("id", row.id) : sb.from(table).insert(data);
+    if(await run(q.select().single(), "Saved")){ $("dlg").close(); load(); }
+    else { $("save").disabled = false; alert($("msg").textContent); }
+  };
+  $("dlg").showModal();
+}
+
+// ===== Pages =====
+const btn = (act, label, id = "", cls = "") => `<button class="${cls}" data-act="${act}" data-id="${esc(id)}">${label}</button>`;
+const card = (title, body, meta, actions = "") => `<article class="card"><h2>${esc(title)}</h2>${body ? `<p class="text">${esc(body)}</p>` : ""}<p class="meta">${meta}</p><div class="row">${actions}</div></article>`;
+const list = (items, fn, empty) => items.length ? items.map(fn).join("") : `<p class="card meta">${empty}</p>`;
+const crud = (t, id) => btn("edit:" + t, "Edit", id) + btn("del:" + t, "Delete", id, "del");
+const statusText = {todo:"To do",doing:"Doing",done:"Done",available:"Available",in_use:"In use",limited:"Limit reached",resting:"Resting"};
+
+function notesView(kind){
+  return list(db.notes.filter(n => n.kind === kind), n => card(n.title, n.body, `${esc(name(n.created_by))}, ${when(n.created_at)}`, crud("notes", n.id)),
+    kind === "note" ? "Koi note nahi. Add new dabao." : "Memory khali hai. Game ke pakke decisions yahan likho: story, controls, style.");
+}
+const views = {
+  Home(){
+    const s = db.settings[0] || {};
+    const open = db.tasks.filter(t => t.status !== "done");
+    return card(`Namaste, ${name(me.id)}`, "", `${open.length} open tasks, ${db.tasks.length - open.length} done, ${db.ai_accounts.filter(a => a.status === "available").length} AI accounts marked available`)
+      + card("Meri tasks", open.filter(t => t.assignee === me.id).map(t => "• " + t.title).join("\n") || "Aapki koi pending task nahi.", "", btn("go","Open tasks","Tasks"))
+      + card("Project", s.repo_url || "GitHub link abhi add nahi hua.", "", btn("go","Open GitHub page","GitHub"));
+  },
+  Chat(){
+    return list(db.messages, m => `<div class="card ${m.user_id === me.id ? "mine" : ""}"><p class="meta">${esc(name(m.user_id))}, ${when(m.created_at)}</p><p class="text">${esc(m.body)}</p>${m.user_id === me.id ? btn("del:messages","Delete",m.id,"del") : ""}</div>`, "Abhi koi message nahi. Hello bolo!")
+      + `<div class="send"><input id="chat" maxlength="2000" placeholder="Message likho"><button class="pri" data-act="send">Send</button></div>`;
+  },
+  Tasks(){
+    return list(db.tasks, t => card(t.title, t.description, `${statusText[t.status]}, ${esc(name(t.assignee))}, due: ${t.due_date || "not set"}`,
+      (t.status !== "done" ? btn("next", t.status === "todo" ? "Start" : "Mark done", t.id, "pri") : "") + crud("tasks", t.id)), "Koi task nahi. Pehli task add karo.");
+  },
+  Notes: () => notesView("note"),
+  Memory: () => notesView("memory"),
+  "AI accounts"(){
+    return `<p class="meta">Ye sirf manual record hai. App Claude ki limit khud nahi padhta.</p>`
+      + list(db.ai_accounts, a => card(a.label, "", `${statusText[a.status] || "No status"}, owner: ${esc(name(a.owner))}<br>Last used: ${when(a.last_used)}<br>Reset estimate: ${when(a.reset_at)}`,
+        btn("used","Used now",a.id) + crud("ai_accounts", a.id)), "Koi account record nahi. Sirf label likho, password nahi.");
+  },
+  GitHub(){
+    const s = db.settings[0] || {};
+    const url = s.repo_url?.startsWith("https://github.com/") ? s.repo_url : "";
+    return `<div class="card">${url ? `<a href="${esc(url)}" target="_blank" rel="noopener">${esc(url)}</a>` : `<p class="meta">Repo link add nahi hua.</p>`}<p class="text">${esc(s.instructions || "Instructions abhi khali hain.")}</p><div class="row">${btn("edit:settings","Edit link and instructions",1,"pri")}</div></div>`;
+  },
+  Activity: () => list(db.activity, a => `<div class="card"><p>${esc(name(a.actor))} ${esc(a.action)}</p><p class="meta">${when(a.created_at)}</p></div>`, "Abhi koi activity nahi."),
+  Team: () => list(db.profiles, p => card(p.name, p.bio, esc(p.role || "Team member"), p.id === me.id ? btn("edit:profiles","Edit my profile",p.id) : ""), "Profiles nahi mili. SQL dobara run karo.")
+};
+const addable = {Tasks:"tasks", Notes:"notes", Memory:"notes", "AI accounts":"ai_accounts"};
+
+function render(){
+  const old = $("chat"), draft = old?.value || "", typing = document.activeElement === old && old;
+  const atEnd = !old || innerHeight + scrollY >= document.body.scrollHeight - 100;
+  $("nav").innerHTML = pages.map(p => btn("go", p, p, p === page ? "on" : "")).join("");
+  $("main").innerHTML = `<header><h1>${page}</h1><div>${addable[page] ? btn("add","Add new","","pri") : ""} ${btn("logout","Logout")}</div></header>` + (db.settings ? views[page]() : `<p>Loading...</p>`);
+  if($("chat")){
+    $("chat").value = draft;
+    if(typing) $("chat").focus({preventScroll:true});
+    if(atEnd) scrollTo(0, document.body.scrollHeight);
+  }
+}
+
+async function send(){
+  const input = $("chat"), body = input.value.trim();
+  if(!body) return;
+  input.value = "";
+  if(await run(sb.from("messages").insert({body}))) load();
+  else if($("chat")) $("chat").value = body;
+}
+
+document.addEventListener("click", async e => {
+  const b = e.target.closest("[data-act]");
+  if(!b) return;
+  const [act, table] = b.dataset.act.split(":"), id = b.dataset.id;
+  if(act === "go"){ page = id; render(); scrollTo(0, page === "Chat" ? document.body.scrollHeight : 0); }
+  if(act === "logout") await run(sb.auth.signOut());
+  if(act === "add") edit(addable[page], null, addable[page] === "notes" ? {kind: page === "Memory" ? "memory" : "note"} : {});
+  if(act === "edit") edit(table, id);
+  if(act === "send") send();
+  if(act === "del" && confirm("Delete karna hai?")){ if(await run(sb.from(table).delete().eq("id", id), "Deleted")) load(); }
+  if(act === "next"){
+    const t = db.tasks.find(x => String(x.id) === id);
+    if(await run(sb.from("tasks").update({status: t.status === "todo" ? "doing" : "done"}).eq("id", id))) load();
+  }
+  if(act === "used"){ if(await run(sb.from("ai_accounts").update({last_used: new Date().toISOString(), status:"in_use"}).eq("id", id), "Updated")) load(); }
+});
+document.addEventListener("keydown", e => {
+  if(e.key === "Enter" && e.target.id === "chat") send();
+  if(e.key === "Enter" && e.target.id === "pass") $("loginBtn").click();
+});
+
+function session(user){
+  if(user && me?.id === user.id) return;
+  me = user || null;
+  $("login").hidden = !!me; $("app").hidden = !me;
+  if(channel){ sb.removeChannel(channel); channel = null; }
+  db = {}; $("dlg").close();
+  if(!me) return;
+  page = "Home"; render(); load();
+  channel = sb.channel("studio").on("postgres_changes", {event:"*", schema:"public"}, reload)
+    .subscribe(s => { if(s === "SUBSCRIBED") reload(); if(s === "CHANNEL_ERROR") toast("Live sync ruk gaya. Page refresh karo."); });
+}
+
+if(!window.supabase) toast("Supabase load nahi hua. Internet check karke refresh karo.", true);
+else if(!SUPABASE_URL.startsWith("https://") || SUPABASE_KEY.startsWith("PASTE")) toast("Setup baaki hai: index.html mein Supabase URL aur publishable key paste karo.", true);
+else {
+  sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+  $("login").hidden = false;
+  sb.auth.onAuthStateChange((ev, s) => setTimeout(() => session(s?.user), 0));
+  $("loginBtn").onclick = async () => {
+    $("loginBtn").disabled = true; $("loginBtn").textContent = "Logging in...";
+    if(await run(sb.auth.signInWithPassword({email: $("email").value.trim(), password: $("pass").value}))) $("pass").value = "";
+    $("loginBtn").disabled = false; $("loginBtn").textContent = "Login";
+  };
+  document.addEventListener("visibilitychange", () => { if(!document.hidden && me) reload(); });
+}
+</script>
+</body>
+</html>
