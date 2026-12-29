@@ -54,8 +54,8 @@ a{color:var(--cyan)}
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.57.4/dist/umd/supabase.js"></script>
 <script>
 // ===== YAHAN APNI DO VALUES PASTE KARO =====
-const SUPABASE_URL = "https://dceciyytcqzauxpwkktg.supabase.co";
-const SUPABASE_KEY = "sb_publishable_vCm1wQKqaYMFO4sSeYdnFA_ZPhTiW7p";
+const SUPABASE_URL = "PASTE_SUPABASE_URL_HERE";
+const SUPABASE_KEY = "PASTE_PUBLISHABLE_KEY_HERE";
 // Secret ya service_role key KABHI mat daalna.
 
 const $ = id => document.getElementById(id);
@@ -115,7 +115,7 @@ const localTime = d => { if(!d) return ""; const x = new Date(d); return new Dat
 
 function edit(table, id, extra = {}){
   const row = (db[table] || []).find(r => String(r.id) === String(id)) || {};
-  const fields = forms[table]();
+  const fields = forms[table]().filter(f => f[0] !== "project_name" || "project_name" in row);
   $("dlg").innerHTML = `<h2>${row.id ? "Edit" : "Add new"}</h2>` + fields.map(([key,label,type,req,opts]) => {
     const v = type === "datetime-local" ? localTime(row[key]) : row[key] ?? "";
     const r = req ? "required" : "";
@@ -182,7 +182,7 @@ const views = {
     const column = st => `<section><h2>${statusText[st]}</h2><div class="row"></div>` + list(db.tasks.filter(t => (t.status || "todo") === st), t => card(t.title, t.description,
       `${esc(name(t.assignee))}, due: ${t.due_date || "not set"}`,
       (st !== "todo" ? btn("back","Move back",t.id) : "") + (st !== "done" ? btn("next", st === "todo" ? "Start" : "Complete", t.id, "pri") : "") + crud("tasks", t.id)), "Yahan koi task nahi.") + `</section>`;
-    return `<div class="card"><h2>${esc(p.project_name || "Project name add karo")}</h2>`
+    return `<div class="card"><h2>${esc(p.project_name || url.split("/").pop() || "Project link add karo")}</h2>`
       + (url ? `<p>${link("", esc(url))}</p><div class="row">${link("/issues","Issues")} ${link("/pulls","Pull requests")} ${link("/commits","Commits")}</div>` : `<p class="meta">Repository link add nahi hua.</p>`)
       + `<p class="meta">Team: ${db.profiles.map(m => esc(m.name)).join(", ")}</p><p class="text">${esc(p.instructions || "")}</p><div class="row">${btn("edit:settings","Edit project",1,"pri")}</div></div>`
       + `<header><h2>Task board</h2>${btn("addtask","Add task","","pri")}</header><div class="board">${["todo","doing","done"].map(column).join("")}</div>`
