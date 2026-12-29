@@ -35,6 +35,7 @@ dialog::backdrop{background:#000a}
 dialog label{display:block;margin:10px 0;color:var(--mute)}
 a{color:var(--cyan)}
 [hidden]{display:none!important}
+.board{display:grid;gap:12px}@media(min-width:1000px){.board{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(min-width:760px){nav{top:0;right:auto;width:190px;flex-direction:column;border:0;border-right:1px solid var(--line)}nav button{text-align:left}main{margin-left:190px;padding-bottom:30px}.send{bottom:0}}
 </style>
 </head>
@@ -53,15 +54,15 @@ a{color:var(--cyan)}
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.57.4/dist/umd/supabase.js"></script>
 <script>
 // ===== YAHAN APNI DO VALUES PASTE KARO =====
-const SUPABASE_URL = "https://dceciyytcqzauxpwkktg.supabase.co";
-const SUPABASE_KEY = "sb_publishable_vCm1wQKqaYMFO4sSeYdnFA_ZPhTiW7p";
+const SUPABASE_URL = "PASTE_SUPABASE_URL_HERE";
+const SUPABASE_KEY = "PASTE_PUBLISHABLE_KEY_HERE";
 // Secret ya service_role key KABHI mat daalna.
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => "&#" + c.charCodeAt(0) + ";");
 const when = d => d ? new Date(d).toLocaleString("en-IN", {dateStyle:"medium", timeStyle:"short"}) : "Not set";
 let sb, me, page = "Home", db = {}, channel, timer, toastTimer;
-const pages = ["Home","Chat","Tasks","Notes","Memory","AI accounts","GitHub","Activity","Team"];
+const pages = ["Home","Chat","Tasks","Notes","Memory","AI accounts","Game Project","Activity","Team"];
 const tables = ["profiles","messages","tasks","notes","ai_accounts","settings","activity"];
 const name = id => (db.profiles || []).find(p => p.id === id)?.name || "Unassigned";
 
@@ -101,14 +102,15 @@ const reload = () => { clearTimeout(timer); timer = setTimeout(load, 300); };
 const members = () => [["","Unassigned"], ...(db.profiles || []).map(p => [p.id, p.name])];
 const forms = {
   tasks: () => [["title","Title","text",1],["description","Description","area"],["assignee","Assigned to","select",0,members()],
-    ["status","Status","select",0,[["todo","To do"],["doing","Doing"],["done","Done"]]],["due_date","Due date","date"]],
+    ["status","Status","select",0,[["todo","To do"],["doing","In progress"],["done","Completed"]]],["due_date","Due date","date"]],
   notes: () => [["title","Title","text",1],["body","Details","area"]],
   ai_accounts: () => [["label","Account label (password mat likho)","text",1],["owner","Owner","select",0,members()],
     ["status","Status","select",0,[["available","Available"],["in_use","In use"],["limited","Limit reached"],["resting","Resting"]]],
     ["last_used","Last used","datetime-local"],["reset_at","Reset estimate (apna andaza)","datetime-local"]],
   profiles: () => [["name","Name","text",1],["role","Role","text"],["bio","About","area"]],
-  settings: () => [["repo_url","GitHub repo link (https://github.com/...)","url"],["instructions","Project instructions","area"]]
+  settings: () => [["project_name","Project name","text"],["repo_url","GitHub repo link (https://github.com/...)","url"],["instructions","Project instructions","area"]]
 };
+const repoOk = u => /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+$/.test(u || "");
 const localTime = d => { if(!d) return ""; const x = new Date(d); return new Date(x - x.getTimezoneOffset()*60000).toISOString().slice(0,16); };
 
 function edit(table, id, extra = {}){
@@ -128,7 +130,7 @@ function edit(table, id, extra = {}){
     for(const [key,label,type,req] of fields){
       let v = $("dlg").querySelector(`[name="${key}"]`).value.trim();
       if(req && !v) return alert(label + " zaroori hai");
-      if(key === "repo_url" && v && !v.startsWith("https://github.com/")) return alert("Link https://github.com/ se shuru hona chahiye");
+      if(key === "repo_url" && v){ v = v.replace(/\/+$/,"").replace(/\.git$/,""); if(!repoOk(v)) return alert("Aisa link daalo: https://github.com/username/repo"); }
       if(type === "datetime-local" && v) v = new Date(v).toISOString();
       data[key] = v === "" && ["date","datetime-local","select"].includes(type) ? null : v;
     }
@@ -145,7 +147,7 @@ const btn = (act, label, id = "", cls = "") => `<button class="${cls}" data-act=
 const card = (title, body, meta, actions = "") => `<article class="card"><h2>${esc(title)}</h2>${body ? `<p class="text">${esc(body)}</p>` : ""}<p class="meta">${meta}</p><div class="row">${actions}</div></article>`;
 const list = (items, fn, empty) => items.length ? items.map(fn).join("") : `<p class="card meta">${empty}</p>`;
 const crud = (t, id) => btn("edit:" + t, "Edit", id) + btn("del:" + t, "Delete", id, "del");
-const statusText = {todo:"To do",doing:"Doing",done:"Done",available:"Available",in_use:"In use",limited:"Limit reached",resting:"Resting"};
+const statusText = {todo:"To do",doing:"In progress",done:"Completed",available:"Available",in_use:"In use",limited:"Limit reached",resting:"Resting"};
 
 function notesView(kind){
   return list(db.notes.filter(n => n.kind === kind), n => card(n.title, n.body, `${esc(name(n.created_by))}, ${when(n.created_at)}`, crud("notes", n.id)),
@@ -157,7 +159,7 @@ const views = {
     const open = db.tasks.filter(t => t.status !== "done");
     return card(`Namaste, ${name(me.id)}`, "", `${open.length} open tasks, ${db.tasks.length - open.length} done, ${db.ai_accounts.filter(a => a.status === "available").length} AI accounts marked available`)
       + card("Meri tasks", open.filter(t => t.assignee === me.id).map(t => "• " + t.title).join("\n") || "Aapki koi pending task nahi.", "", btn("go","Open tasks","Tasks"))
-      + card("Project", s.repo_url || "GitHub link abhi add nahi hua.", "", btn("go","Open GitHub page","GitHub"));
+      + card("Project", s.repo_url || "GitHub link abhi add nahi hua.", "", btn("go","Open Game Project","Game Project"));
   },
   Chat(){
     return list(db.messages, m => `<div class="card ${m.user_id === me.id ? "mine" : ""}"><p class="meta">${esc(name(m.user_id))}, ${when(m.created_at)}</p><p class="text">${esc(m.body)}</p>${m.user_id === me.id ? btn("del:messages","Delete",m.id,"del") : ""}</div>`, "Abhi koi message nahi. Hello bolo!")
@@ -174,10 +176,20 @@ const views = {
       + list(db.ai_accounts, a => card(a.label, "", `${statusText[a.status] || "No status"}, owner: ${esc(name(a.owner))}<br>Last used: ${when(a.last_used)}<br>Reset estimate: ${when(a.reset_at)}`,
         btn("used","Used now",a.id) + crud("ai_accounts", a.id)), "Koi account record nahi. Sirf label likho, password nahi.");
   },
-  GitHub(){
-    const s = db.settings[0] || {};
-    const url = s.repo_url?.startsWith("https://github.com/") ? s.repo_url : "";
-    return `<div class="card">${url ? `<a href="${esc(url)}" target="_blank" rel="noopener">${esc(url)}</a>` : `<p class="meta">Repo link add nahi hua.</p>`}<p class="text">${esc(s.instructions || "Instructions abhi khali hain.")}</p><div class="row">${btn("edit:settings","Edit link and instructions",1,"pri")}</div></div>`;
+  "Game Project"(){
+    const p = db.settings[0] || {}, url = repoOk(p.repo_url) ? p.repo_url : "";
+    const link = (path, label) => `<a href="${esc(url + path)}" target="_blank" rel="noopener">${label}</a>`;
+    const column = st => `<section><h2>${statusText[st]}</h2><div class="row"></div>` + list(db.tasks.filter(t => (t.status || "todo") === st), t => card(t.title, t.description,
+      `${esc(name(t.assignee))}, due: ${t.due_date || "not set"}`,
+      (st !== "todo" ? btn("back","Move back",t.id) : "") + (st !== "done" ? btn("next", st === "todo" ? "Start" : "Complete", t.id, "pri") : "") + crud("tasks", t.id)), "Yahan koi task nahi.") + `</section>`;
+    return `<div class="card"><h2>${esc(p.project_name || "Project name add karo")}</h2>`
+      + (url ? `<p>${link("", esc(url))}</p><div class="row">${link("/issues","Issues")} ${link("/pulls","Pull requests")} ${link("/commits","Commits")}</div>` : `<p class="meta">Repository link add nahi hua.</p>`)
+      + `<p class="meta">Team: ${db.profiles.map(m => esc(m.name)).join(", ")}</p><p class="text">${esc(p.instructions || "")}</p><div class="row">${btn("edit:settings","Edit project",1,"pri")}</div></div>`
+      + `<header><h2>Task board</h2>${btn("addtask","Add task","","pri")}</header><div class="board">${["todo","doing","done"].map(column).join("")}</div>`
+      + `<header><h2>Development notes</h2>${btn("adddev","Add note","","pri")}</header>`
+      + list(db.notes.filter(n => n.kind === "dev"), n => card(n.title, n.body, `${esc(name(n.created_by))}, ${when(n.created_at)}`, crud("notes", n.id)), "Koi development note nahi.")
+      + `<header><h2>Project activity</h2>${btn("go","See all","Activity")}</header>`
+      + list(db.activity.slice(0, 8), x => `<div class="card"><p>${esc(name(x.actor))} ${esc(x.action)}</p><p class="meta">${when(x.created_at)}</p></div>`, "Abhi koi activity nahi.");
   },
   Activity: () => list(db.activity, a => `<div class="card"><p>${esc(name(a.actor))} ${esc(a.action)}</p><p class="meta">${when(a.created_at)}</p></div>`, "Abhi koi activity nahi."),
   Team: () => list(db.profiles, p => card(p.name, p.bio, esc(p.role || "Team member"), p.id === me.id ? btn("edit:profiles","Edit my profile",p.id) : ""), "Profiles nahi mili. SQL dobara run karo.")
@@ -213,6 +225,12 @@ document.addEventListener("click", async e => {
   if(act === "add") edit(addable[page], null, addable[page] === "notes" ? {kind: page === "Memory" ? "memory" : "note"} : {});
   if(act === "edit") edit(table, id);
   if(act === "send") send();
+  if(act === "addtask") edit("tasks");
+  if(act === "adddev") edit("notes", null, {kind:"dev"});
+  if(act === "back"){
+    const t = db.tasks.find(x => String(x.id) === id);
+    if(await run(sb.from("tasks").update({status: t.status === "done" ? "doing" : "todo"}).eq("id", id))) load();
+  }
   if(act === "del" && confirm("Delete karna hai?")){ if(await run(sb.from(table).delete().eq("id", id), "Deleted")) load(); }
   if(act === "next"){
     const t = db.tasks.find(x => String(x.id) === id);
